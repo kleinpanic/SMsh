@@ -1,45 +1,102 @@
-.TH SMsh 1 "March 2025" "SMsh.sh 1.0" "SMS via Email Gateway"
+.TH SMSH 1 "December 2026" "SMsh.sh 1.1.2" "User Commands"
 .SH NAME
-SMsh \- send SMS messages via email-to-SMS gateways using msmtp
+SMsh \- send SMS messages via email\-to\-SMS gateways using msmtp
 .SH SYNOPSIS
 .B SMsh.sh
-[\-m | --message] "custom message" [\-s | --subject] "custom subject" [\-i | --interactive] [--dry-run] [\-r | --repeat count] [\-c | --carrier "carrier domain"] (phone_number | path_to_file.txt)
+.RI [ options ]
+.RI ( phone_number | file )
 .SH DESCRIPTION
-SMsh.sh is a Bash script that sends SMS messages by leveraging email-to-SMS gateways. It supports sending to a single 10-digit US phone number or multiple numbers read from a file. It also offers options for interactive input, dry runs, custom messages, and concurrency control.
+.B SMsh.sh
+sends a text message by emailing a carrier's email\-to\-SMS gateway with
+.BR msmtp (1).
+The target is either a single 10\-digit phone number or a text file with one
+10\-digit number per line (blank lines are skipped).
+.PP
+Without
+.BR \-c ,
+the message is sent to the number at every built\-in gateway:
+txt.att.net, messaging.sprintpcs.com, tmomail.net, vtext.com,
+text.republicwireless.com, sms.mycricket.com, vmobl.com and text.plusgsm.pl.
+Up to 5 sends run in parallel, and each waits 2 seconds after sending.
 .SH OPTIONS
 .TP
-.B \-m, \-\-message "custom message"
-Specify a custom message.
+.BI \-m ", " \-\-message " text"
+Message body (default: "Hello, this is a test message from bash!").
 .TP
-.B \-s, \-\-subject "custom subject"
-Specify a custom subject.
+.BI \-s ", " \-\-subject " text"
+Subject line (default: "SMS").
 .TP
-.B \-i, \-\-interactive
-Run in interactive mode to prompt for inputs.
+.BI \-r ", " \-\-repeat " N"
+Send the message N times (default: 1).
 .TP
-.B --dry-run
-Execute in dry run mode (no messages are actually sent).
+.BI \-c ", " \-\-carrier " @domain"
+Send only through this gateway, e.g.
+.BR @vtext.com .
 .TP
-.B \-r, \-\-repeat count
-Define the number of times to repeat the message (default is 1).
+.BR \-i ", " \-\-interactive
+Prompt for the target, message, subject, repeat count and carrier.
 .TP
-.B \-c, \-\-carrier "carrier domain"
-Send messages using a specified carrier domain instead of the default list.
-.SH USAGE
-To send a message to a single phone number:
-.IP
-\fB./SMsh.sh 1234567890\fP
-.IP
-To send messages from a file:
-.IP
-\fB./SMsh.sh numbers.txt\fP
-.SH PREREQUISITES
-Ensure that \fBmsmtp\fP is installed and properly configured on your system.
-.SH SIGNAL HANDLING
-The script handles SIGINT and SIGTERM signals to clean up any spawned child processes.
+.B \-\-dry\-run
+Print each gateway address that would be used and send nothing.
+msmtp does not need to be installed for a dry run.
+.TP
+.BR \-x ", " \-\-debug
+Show msmtp's verbose SMTP output for each send.
+.TP
+.BR \-d ", " \-\-daemon
+Run in the background with
+.BR setsid ,
+writing output to
+.B ./smsh.log
+and the process ID to
+.BR ./smsh.pid .
+.TP
+.B \-\-no\-daemon
+Internal: used by daemon mode to start the background copy.
+.TP
+.BI \-T ", " \-\-temp\-email " N"
+Send from a disposable Guerrilla Mail address (fetched with
+.BR curl (1)),
+replaced with a new one when it is older than N minutes.
+The current
+.B ~/.msmtprc
+is copied to a private (mode 0600) temporary file with the
+.B from
+address overridden; the file is removed when the script exits.
+.TP
+.BR \-V ", " \-\-version
+Print the version and exit.
+.TP
+.BR \-h ", " \-\-help
+Print usage and exit.
+.SH EXAMPLES
+.TP
+Preview the gateway addresses for one number:
+.B ./SMsh.sh \-\-dry\-run 1234567890
+.TP
+Send a custom message to every number in a file, three times, through Verizon:
+.B ./SMsh.sh numbers.txt \-m "Server is back up" \-s "Alert" \-r 3 \-c @vtext.com
+.SH FILES
+.TP
+.B ~/.msmtprc
+msmtp configuration used for sending.
+.TP
+.BR ./smsh.log ", " ./smsh.pid
+Log and PID file written in daemon mode.
+.SH EXIT STATUS
+0 when all sends were attempted (individual failed sends are reported but do
+not change the exit status), or for
+.B \-\-help
+and
+.BR \-\-version ;
+1 on invalid arguments, a missing
+.BR msmtp ,
+or an unexpected error.
+.SH SIGNALS
+On SIGINT or SIGTERM the script kills its child processes and exits.
 .SH AUTHOR
-Written by [Your Name].
+kleinpanic.
 .SH REPORTING BUGS
-Report bugs to: <your.email@example.com>
-.SH COPYRIGHT
-This is free software; see the source for copying conditions. There is NO warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+https://github.com/kleinpanic/SMsh/issues
+.SH SEE ALSO
+.BR msmtp (1)

@@ -1,60 +1,87 @@
 # SMsh.sh
 
-SMsh.sh is a Bash script for sending SMS messages via email-to-SMS gateways using **msmtp**. It supports sending messages to individual 10-digit phone numbers or to multiple numbers listed in a text file. With built-in options for custom messages, subjects, dry runs, and interactive mode, SMsh.sh provides a flexible way to send SMS notifications through your email service.
+[![CI](https://github.com/kleinpanic/SMsh/actions/workflows/ci.yml/badge.svg)](https://github.com/kleinpanic/SMsh/actions/workflows/ci.yml)
+
+SMsh.sh is a Bash script for sending SMS messages via email-to-SMS gateways using **msmtp**. It sends to a single 10-digit phone number or to every number listed in a text file.
 
 ## Features
 
-- **SMS via Email Gateways:** Leverage email-to-SMS gateways for various carriers.
-- **Concurrent Processing:** Send messages concurrently with rate limiting.
-- **Interactive Mode:** Prompt users for inputs interactively.
-- **Customizable Options:** Override default message, subject, repeat count, and carrier domain.
-- **Dry Run Mode:** Test the command without actually sending messages.
-- **Signal Handling:** Cleanly handles SIGINT/SIGTERM and terminates child processes.
+- **SMS via email gateways:** without `-c`, each number is tried at every built-in gateway (AT&T, Sprint, T-Mobile, Verizon, Republic Wireless, Cricket, Virgin Mobile, Plus GSM).
+- **Concurrent sending:** up to 5 sends in parallel, with a 2-second pause after each.
+- **Interactive mode:** prompts for the target, message, subject, repeat count and carrier.
+- **Dry run:** prints the gateway addresses it would use and sends nothing (msmtp not required).
+- **Disposable sender:** `-T N` sends from a Guerrilla Mail address that is replaced every N minutes.
+- **Daemon mode:** `-d` runs it in the background, logging to `./smsh.log` with its PID in `./smsh.pid`.
+- **Signal handling:** SIGINT/SIGTERM kill its child processes and exit cleanly.
 
-## Prerequisites
+## Requirements
 
-- **msmtp:** Ensure msmtp is installed and configured for your email service.
-- **Bash:** The script is written for Bash and tested on Unix-like systems.
+- Bash
+- [msmtp](https://marlam.de/msmtp/), configured in `~/.msmtprc` with an account that can send mail
+- `curl` and GNU `grep` (with `-P`), only for `-T/--temp-email`
+
+On Debian/Ubuntu: `sudo apt install msmtp curl`
+
+## Install
+
+```bash
+git clone https://github.com/kleinpanic/SMsh.git
+cd SMsh
+./SMsh.sh --help
+```
+
+To read the man page: `man ./SMsh.1`
 
 ## Usage
 
 ```bash
-./SMsh.sh <phone_number|path_to_file.txt> [options]
+./SMsh.sh [options] <phone_number|path_to_file.txt>
 ```
 
-Options
+| Option | Description |
+| --- | --- |
+| `-m, --message "text"` | Message body (default: `Hello, this is a test message from bash!`) |
+| `-s, --subject "text"` | Subject (default: `SMS`) |
+| `-r, --repeat N` | Send N times (default: 1) |
+| `-c, --carrier "@domain"` | Use only this gateway, e.g. `@vtext.com` |
+| `-i, --interactive` | Prompt for inputs |
+| `--dry-run` | Preview the addresses without sending |
+| `-x, --debug` | Show msmtp's verbose SMTP output |
+| `-d, --daemon` | Run as a background daemon |
+| `-T, --temp-email N` | Send from a disposable address, rotated every N minutes |
+| `-V, --version` | Print the version and exit |
+| `-h, --help` | Show help and exit |
 
-    -m, --message "custom message"
-    Set a custom message (default: "Hello, this is a test message from bash!").
+A numbers file has one 10-digit number per line; blank lines are skipped.
 
-    -s, --subject "custom subject"
-    Set a custom subject (default: "SMS").
+With `-T`, your `~/.msmtprc` is copied to a private (mode 0600) temp file with the `from` address overridden, and the file is deleted when the script exits.
 
-    -i, --interactive
-    Run the script in interactive mode to prompt for inputs.
+### Examples
 
-    --dry-run
-    Run the script without sending any actual messages (test mode).
+Preview where a message to one number would go:
 
-    -r, --repeat count
-    Specify the number of times to repeat the message (default: 1).
-
-    -c, --carrier "carrier domain"
-    Use a specific carrier domain instead of the default list.
-
-Examples
-
-Send a test SMS to a single phone number:
-
+```bash
 ./SMsh.sh 1234567890 --dry-run
+```
 
-Send a custom message to all numbers in a file:
+Send a custom message to every number in a file, three times, through Verizon only:
 
-./SMsh.sh numbers.txt -m "Your custom message" -s "Alert" -r 3
+```bash
+./SMsh.sh numbers.txt -m "Your custom message" -s "Alert" -r 3 -c @vtext.com
+```
 
-Future Improvements
+## Testing
 
-See the TODO.md file for a list of planned enhancements.
-License
+`tests/offline.sh` checks the help, version, argument validation and dry-run output with stubbed `msmtp` and `curl`, so nothing is ever sent. CI runs it with ShellCheck and `bash -n` on every push and pull request.
 
-This project is licensed under the MIT License.
+```bash
+bash tests/offline.sh
+```
+
+## Future Improvements
+
+See [TODO.md](TODO.md) for planned enhancements.
+
+## License
+
+This project is licensed under the MIT License. See [LICENSE](LICENSE).

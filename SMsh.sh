@@ -30,7 +30,7 @@ EOF
 #─── Colours ───────────────────────────────────────────────────────────────────
 RED='\e[0;31m';    GREEN='\e[0;32m'
 YELLOW='\e[0;33m'; BLUE='\e[0;34m'
-CYAN='\e[0;36m';   BOLD='\e[1m'
+CYAN='\e[0;36m'
 RESET='\e[0m'
 
 ########## Config ##########
@@ -40,8 +40,7 @@ TEMP_EMAIL_MODE=false # if true, use disposable temp email.
 TEMP_EMAIL_CYCLE=0                  # Cycle interval in minutes; 0 = disabled.
 TEMP_EMAIL_TS=0                     # Timestamp when current temp email was fetched
 TEMP_EMAIL_ADDR=""                  # Current Disposable Email Addr 
-SID_TOKEN=""                        # Session Token For Guerrilla Mail API
-TEMP_MSMTP_RC="/tmp/msmtprc.$$"     # Temp msmtp config 
+TEMP_MSMTP_RC=""                    # Temp msmtp config (private file from mktemp)
 MAX_JOBS=5
 SLEEP_INTERVAL=2
 DRY_RUN=false
@@ -85,7 +84,7 @@ Options:
   -h, --help               Show this help and exit
   -T, --temp-email N       Cycle a fresh temp-email every N minutes
 EOF
-  exit 1
+  exit "${1:-1}"
 }
 
 ########## Error & Cleanup ##########
@@ -100,18 +99,23 @@ cleanup() {
 }
 trap cleanup SIGINT SIGTERM
 
-########## Dependencies ##########
-command -v msmtp >/dev/null 2>&1 || { echo -e "${RED}msmtp not found.${RESET}" >&2; exit 1; }
+# Remove the temporary msmtp config (it holds a copy of ~/.msmtprc) on exit.
+remove_temp_rc() { [[ -n "$TEMP_MSMTP_RC" ]] && rm -f "$TEMP_MSMTP_RC"; return 0; }
+trap remove_temp_rc EXIT
 
 ########## Helpers ##########
 validate_phone() { [[ "$1" =~ ^[0-9]{10}$ ]]; }
 
 interactive_mode() {
+  local ans
   read -rp "Enter phone or file: " INPUT
   read -rp "Message [${DEFAULT_MESSAGE}]: " CUSTOM_MESSAGE
   read -rp "Subject [${DEFAULT_SUBJECT}]: " CUSTOM_SUBJECT
-  read -rp "Repeat [${REPEAT_COUNT}]: " REPEAT_COUNT
-  read -rp "Carrier [${CARRIER_DOMAIN:-none}]: " CARRIER_DOMAIN
+  # Empty answers keep the shown defaults.
+  read -rp "Repeat [${REPEAT_COUNT}]: " ans
+  REPEAT_COUNT="${ans:-$REPEAT_COUNT}"
+  read -rp "Carrier [${CARRIER_DOMAIN:-none}]: " ans
+  CARRIER_DOMAIN="${ans:-$CARRIER_DOMAIN}"
 }
 
 ### Disposable-email support (Guerrilla Mail) ###
@@ -119,7 +123,6 @@ generate_temp_email() {
   local json addr
   json=$(curl -s 'https://api.guerrillamail.com/ajax.php?f=get_email_address')
   addr=$(echo "$json" | grep -oP '"email_addr":"\K[^"]+')
-  SID_TOKEN=$(echo "$json" | grep -oP '"sid_token":"\K[^"]+')
   TEMP_EMAIL_ADDR="$addr"
   # use local clock to track when we fetched it
   TEMP_EMAIL_TS=$(date +%s)
@@ -128,7 +131,10 @@ generate_temp_email() {
 
 setup_temp_msmtprc() {
   # copy your real config, then just override the From:
-  cp ~/.msmtprc "$TEMP_MSMTP_RC"
+  # mktemp creates the file mode 0600 with an unpredictable name, so the copied
+  # credentials are never readable by other users (msmtp also requires this).
+  [[ -n "$TEMP_MSMTP_RC" ]] || TEMP_MSMTP_RC=$(mktemp "${TMPDIR:-/tmp}/msmtprc.XXXXXX")
+  cat ~/.msmtprc >"$TEMP_MSMTP_RC"
   echo -e "defaults\nfrom $TEMP_EMAIL_ADDR" >>"$TEMP_MSMTP_RC"
 }
 
@@ -155,9 +161,8 @@ send_sms_recipient() {
     return
   fi
 
-  # rotate temp email and select msmtp config
+  # select msmtp config (the temp email is rotated by the parent before sending)
   if $TEMP_EMAIL_MODE; then
-    maybe_rotate_email
     MSMTP_ARGS=(--file "$TEMP_MSMTP_RC" -f "$TEMP_EMAIL_ADDR")
   else
     MSMTP_ARGS=()
@@ -195,6 +200,9 @@ process_phone() {
   if validate_phone "$ph"; then
     echo -e "${BLUE}Processing phone number: $ph${RESET}"
     for ((i=1;i<=REPEAT_COUNT;i++)); do
+      # Rotate in the parent shell: senders run as background subshells, so a
+      # rotation done there would be lost and would race on the shared config.
+      $DRY_RUN || maybe_rotate_email
       if [[ -n "$CARRIER_DOMAIN" ]]; then
         send_sms_recipient "${ph}${CARRIER_DOMAIN}" &
       else
@@ -215,26 +223,33 @@ process_file() {
 }
 
 wait_jobs() {
-  local cnt=$(jobs -r|wc -l)
-  (( cnt>0 )) && { echo -e "${BLUE}Waiting for $cnt attempt(s)…${RESET}"; wait; }
+  local cnt
+  cnt=$(jobs -r|wc -l)
+  if (( cnt>0 )); then
+    echo -e "${BLUE}Waiting for $cnt attempt(s)…${RESET}"
+  fi
+  wait
 }
 
 ########## Arg Parsing ##########
+need_arg() { (( $2 >= 2 )) || { echo -e "${RED}Option $1 needs a value${RESET}" >&2; exit 1; }; }
+
 (( $#==0 )) && usage
 while (( $#>0 )); do
   case $1 in
-    -m|--message)    shift; CUSTOM_MESSAGE="$1"; shift ;;
-    -s|--subject)    shift; CUSTOM_SUBJECT="$1"; shift ;;
-    -r|--repeat)     shift; REPEAT_COUNT="$1"; shift ;;
-    -c|--carrier)    shift; CARRIER_DOMAIN="$1"; shift ;;
+    -m|--message)    need_arg "$1" $#; shift; CUSTOM_MESSAGE="$1"; shift ;;
+    -s|--subject)    need_arg "$1" $#; shift; CUSTOM_SUBJECT="$1"; shift ;;
+    -r|--repeat)     need_arg "$1" $#; shift; REPEAT_COUNT="$1"; shift ;;
+    -c|--carrier)    need_arg "$1" $#; shift; CARRIER_DOMAIN="$1"; shift ;;
     -i|--interactive) INTERACTIVE_MODE=true; shift ;;
     --dry-run)       DRY_RUN=true; shift ;;
     -x|--debug)      DEBUG=true; shift ;;
     -d|--daemon)     DAEMON_MODE=true; shift ;;
     --no-daemon)     NO_DAEMON=true; shift ;;
     -V|--version)    echo "SMsh.sh v$VERSION"; exit 0 ;;
-    -h|--help)       usage ;;
+    -h|--help)       usage 0 ;;
     -T|--temp-email)
+        need_arg "$1" $#
         shift
         TEMP_EMAIL_MODE=true
         TEMP_EMAIL_CYCLE="$1"
@@ -256,13 +271,25 @@ SUBJECT="${CUSTOM_SUBJECT:-$DEFAULT_SUBJECT}"
 if [[ -n "$CARRIER_DOMAIN" && ! "$CARRIER_DOMAIN" =~ ^@[A-Za-z0-9._-]+$ ]]; then
   echo -e "${RED}Bad carrier domain${RESET}"; exit 1
 fi
+[[ "$TEMP_EMAIL_CYCLE" =~ ^[0-9]+$ ]]   || { echo -e "${RED}Bad temp-email interval: ${TEMP_EMAIL_CYCLE}${RESET}"; exit 1; }
+
+########## Dependencies ##########
+# --dry-run never calls msmtp, so it works without it.
+if ! $DRY_RUN; then
+  command -v msmtp >/dev/null 2>&1 || { echo -e "${RED}msmtp not found.${RESET}" >&2; exit 1; }
+fi
 
 ########## Daemon Mode ##########
 if $DAEMON_MODE && ! $NO_DAEMON; then
-  [[ -f $PID_FILE ]] && { echo -e "${RED}Already running (PID $(<"$PID_FILE"))${RESET}"; exit 1; }
+  if [[ -f $PID_FILE ]]; then
+    if kill -0 "$(<"$PID_FILE")" 2>/dev/null; then
+      echo -e "${RED}Already running (PID $(<"$PID_FILE"))${RESET}"; exit 1
+    fi
+    rm -f "$PID_FILE"   # stale PID file from a finished daemon
+  fi
   echo -e "${CYAN}Launching daemon…${RESET}"
   args=()
-  for a in "${ORIGINAL_ARGS[@]}"; do [[ "$a" =~ ^-d|--daemon$ ]] || args+=( "$a" ); done
+  for a in "${ORIGINAL_ARGS[@]}"; do [[ "$a" =~ ^(-d|--daemon)$ ]] || args+=( "$a" ); done
   args+=( --no-daemon )
   setsid bash "$0" "${args[@]}" >"$LOG_FILE" 2>&1 &
   echo $! >"$PID_FILE"
